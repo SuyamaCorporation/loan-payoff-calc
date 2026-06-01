@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ローン繰上返済シミュレータ — アプリ工場 #175</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  input:focus, select:focus { outline: none; box-shadow: 0 0 0 3px rgba(16,185,129,0.35); }
+  .num { font-variant-numeric: tabular-nums; }
+  .table-wrap { max-height: 480px; overflow-y: auto; }
+  .table-wrap thead th { position: sticky; top: 0; background: #ecfdf5; z-index: 1; }
+  tr.prepay-row { background: #fef3c7 !important; font-weight: 600; }
+  tr.last-row td { border-top: 2px solid #10b981; }
+  @keyframes slideUp { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  .slide-up { animation: slideUp 0.3s ease both; }
+  .delta-good { color: #059669; }
+  .bar-shrink { transition: width 0.4s ease; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-emerald-50 via-teal-50 to-sky-50 min-h-screen">
+
+<header class="bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 text-white shadow-xl">
+  <div class="max-w-6xl mx-auto px-6 py-12">
+    <div class="flex items-center gap-3 mb-3">
+      <span class="text-4xl">🏠</span>
+      <span class="text-sm bg-white/20 px-3 py-1 rounded-full">アプリ工場 #175</span>
+    </div>
+    <h1 class="text-4xl md:text-5xl font-bold mb-3">ローン繰上返済シミュレータ</h1>
+    <p class="text-emerald-100 text-lg">元利均等返済の月別残債と、繰上返済による短縮効果を可視化。</p>
+  </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-6 py-10 space-y-8">
+
+  <div id="loadIndicator" class="hidden text-sm text-emerald-700 bg-emerald-100 border border-emerald-200 rounded-lg px-4 py-2" role="status">
+    💾 前回の入力を復元しました
+  </div>
+
+  <section class="bg-white rounded-2xl shadow-lg p-6 md:p-8">
+    <h2 class="text-lg font-semibold text-slate-700 mb-4">⚙️ ローン条件</h2>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div>
+        <label for="principal" class="block text-xs text-slate-500 mb-1">元本（円）</label>
+        <input id="principal" type="number" min="0" step="100000" value="30000000" aria-label="元本" class="num w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg" />
+      </div>
+      <div>
+        <label for="rate" class="block text-xs text-slate-500 mb-1">年利（%）</label>
+        <input id="rate" type="number" min="0" max="20" step="0.01" value="1.5" aria-label="年利" class="num w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg" />
+      </div>
+      <div>
+        <label for="months" class="block text-xs text-slate-500 mb-1">期間（月）</label>
+        <input id="months" type="number" min="1" max="600" value="420" aria-label="期間月数" class="num w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg" />
+      </div>
+      <div class="flex items-end">
+        <div class="text-sm text-slate-500">≒ <span id="yearsLabel" class="font-semibold text-slate-700">35</span> 年</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-2xl shadow-lg p-6 md:p-8">
+    <h2 class="text-lg font-semibold text-slate-700 mb-4">💸 繰上返済（一括）</h2>
+    <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div>
+        <label for="prepayAmt" class="block text-xs text-slate-500 mb-1">繰上額（円・0 = 無し）</label>
+        <input id="prepayAmt" type="number" min="0" step="100000" value="3000000" aria-label="繰上返済額" class="num w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg" />
+      </div>
+      <div>
+        <label for="prepayMon" class="block text-xs text-slate-500 mb-1">実施月（Yか月目）</label>
+        <input id="prepayMon" type="number" min="1" max="600" value="60" aria-label="繰上返済月" class="num w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg" />
+      </div>
+      <div>
+        <label for="prepayType" class="block text-xs text-slate-500 mb-1">方式</label>
+        <select id="prepayType" aria-label="繰上方式" class="w-full px-3 py-2 border-2 border-slate-200 rounded-lg text-lg">
+          <option value="shorten">期間短縮型</option>
+          <option value="reduce">返済額軽減型</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+    <div class="bg-white rounded-xl shadow p-4 slide-up">
+      <div class="text-xs text-slate-500">毎月返済額</div>
+      <div id="kpiMonthly" class="text-2xl font-bold text-emerald-600 num">¥0</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 slide-up">
+      <div class="text-xs text-slate-500">総返済額</div>
+      <div id="kpiTotal" class="text-2xl font-bold text-teal-600 num">¥0</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 slide-up">
+      <div class="text-xs text-slate-500">総利息</div>
+      <div id="kpiInterest" class="text-2xl font-bold text-sky-600 num">¥0</div>
+    </div>
+    <div class="bg-white rounded-xl shadow p-4 slide-up">
+      <div class="text-xs text-slate-500">完済まで</div>
+      <div id="kpiDuration" class="text-2xl font-bold text-violet-600 num">0 か月</div>
+    </div>
+  </section>
+
+  <section id="prepayEffect" class="bg-gradient-to-br from-amber-100 via-orange-50 to-rose-50 border-2 border-amber-200 rounded-2xl p-6 hidden">
+    <h2 class="text-lg font-semibold text-amber-900 mb-3">🎯 繰上返済の効果</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-white/80 rounded-lg p-4">
+        <div class="text-xs text-slate-500">短縮月数</div>
+        <div id="effectMonths" class="text-2xl font-bold delta-good num">0 か月</div>
+      </div>
+      <div class="bg-white/80 rounded-lg p-4">
+        <div class="text-xs text-slate-500">利息削減</div>
+        <div id="effectInterest" class="text-2xl font-bold delta-good num">¥0</div>
+      </div>
+      <div class="bg-white/80 rounded-lg p-4">
+        <div class="text-xs text-slate-500" id="effectThirdLabel">月返済額の変化</div>
+        <div id="effectThird" class="text-2xl font-bold delta-good num">¥0</div>
+      </div>
+    </div>
+    <div class="mt-4">
+      <div class="text-xs text-slate-600 mb-1">完済までの長さ比較（短いほど良い）</div>
+      <div class="flex items-center gap-2 mb-1">
+        <span class="w-20 text-xs text-slate-500">繰上なし</span>
+        <div class="flex-1 h-6 bg-white/60 rounded overflow-hidden"><div id="barNo" class="bar-shrink h-full bg-slate-400 rounded" style="width:100%"></div></div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="w-20 text-xs text-slate-500">繰上あり</span>
+        <div class="flex-1 h-6 bg-white/60 rounded overflow-hidden"><div id="barWith" class="bar-shrink h-full bg-emerald-500 rounded" style="width:100%"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-2xl shadow-lg p-6 md:p-8">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-lg font-semibold text-slate-700">📊 月別残債推移</h2>
+      <label class="text-sm text-slate-600 flex items-center gap-2">
+        <input id="yearOnly" type="checkbox" class="w-4 h-4" /> 年単位で表示
+      </label>
+    </div>
+    <div class="table-wrap rounded-lg border border-slate-200">
+      <table class="w-full text-sm">
+        <thead class="bg-emerald-50 text-emerald-800">
+          <tr>
+            <th class="px-3 py-2 text-right">回</th>
+            <th class="px-3 py-2 text-right">支払額</th>
+            <th class="px-3 py-2 text-right">うち元金</th>
+            <th class="px-3 py-2 text-right">うち利息</th>
+            <th class="px-3 py-2 text-right">繰上</th>
+            <th class="px-3 py-2 text-right">残債</th>
+          </tr>
+        </thead>
+        <tbody id="schedBody" class="num"></tbody>
+      </table>
+    </div>
+    <div id="schedEmpty" class="text-center text-slate-400 py-6 hidden">条件を入力してください</div>
+  </section>
+
+  <section class="bg-white rounded-2xl shadow p-6 text-sm text-slate-600">
+    <h2 class="font-semibold text-slate-800 mb-2">ℹ️ ご利用上の注意</h2>
+    <p>本シミュレータの計算結果は<strong>参考値</strong>です。実際の借入では金利改定・手数料・税制等により変動します。具体的な借入判断は金融機関・専門家へご相談ください（本アプリは金融助言を行いません）。</p>
+  </section>
+</main>
+
+<footer class="text-center text-slate-500 text-sm py-8">
+  アプリ工場 #175 · ローン繰上返済シミュレータ · MIT License
+</footer>
+
+<script>
+  const STORAGE_KEY = 'app-factory-loan-payoff-calc-v1';
+  const $ = id => document.getElementById(id);
+  const yen = n => '¥' + Math.round(n).toLocaleString();
+
+  // 元利均等月返済額 = P * r / (1 - (1+r)^-n) ; r=月利, n=月数
+  function monthlyPayment(P, r, n) {
+    if (r === 0) return P / n;
+    return P * r / (1 - Math.pow(1 + r, -n));
+  }
+
+  // スケジュール生成
+  function buildSchedule(P, annualRate, n, prepayAmt, prepayMon, prepayType) {
+    const r = annualRate / 100 / 12;
+    let monthly = monthlyPayment(P, r, n);
+    let remaining = P;
+    let totalPaid = 0;
+    let totalInterest = 0;
+    const rows = [];
+    let m = 0;
+    const MAX = Math.min(6000, n * 2 + 100);
+    let curMonthly = monthly;
+    let remainingMonths = n;
+    while (remaining > 0.5 && m < MAX) {
+      m++;
+      const interest = remaining * r;
+      let principalPart = curMonthly - interest;
+      let pay = curMonthly;
+      let prepay = 0;
+      // この回が最終回相当の場合は残債をフル支払い
+      if (principalPart > remaining) {
+        principalPart = remaining;
+        pay = principalPart + interest;
+      }
+      remaining -= principalPart;
+
+      // 繰上返済（その月の通常返済後）
+      if (prepayAmt > 0 && m === prepayMon && remaining > 0) {
+        prepay = Math.min(prepayAmt, remaining);
+        remaining -= prepay;
+        if (remaining > 0.5) {
+          if (prepayType === 'reduce') {
+            // 返済額軽減型: 残り月数は据え置きで返済額を再計算
+            const leftMonths = Math.max(1, n - m);
+            curMonthly = monthlyPayment(remaining, r, leftMonths);
+            remainingMonths = leftMonths;
+          }
+          // 期間短縮型は curMonthly そのまま → 自動的に早く完済
+        }
+      }
+      totalPaid += pay + prepay;
+      totalInterest += interest;
+      rows.push({ m, pay, principalPart, interest, prepay, remaining: Math.max(0, remaining) });
+      if (remaining < 0.5) break;
+    }
+    return { rows, monthly, totalPaid, totalInterest, totalMonths: rows.length, originalMonthly: monthly, finalMonthly: curMonthly };
+  }
+
+  function render() {
+    const P = Math.max(0, +$('principal').value || 0);
+    const rate = Math.max(0, +$('rate').value || 0);
+    const n = Math.max(1, Math.min(600, parseInt($('months').value, 10) || 1));
+    const prepayAmt = Math.max(0, +$('prepayAmt').value || 0);
+    const prepayMon = Math.max(1, parseInt($('prepayMon').value, 10) || 1);
+    const prepayType = $('prepayType').value;
+
+    $('yearsLabel').textContent = (n / 12).toFixed(1);
+
+    if (P === 0 || n === 0) {
+      $('schedEmpty').classList.remove('hidden');
+      $('schedBody').innerHTML = '';
+      save();
+      return;
+    }
+    $('schedEmpty').classList.add('hidden');
+
+    const baseline = buildSchedule(P, rate, n, 0, 0, 'shorten');
+    const withPre  = buildSchedule(P, rate, n, prepayAmt, prepayMon, prepayType);
+
+    $('kpiMonthly').textContent = yen(baseline.monthly);
+    $('kpiTotal').textContent   = yen(withPre.totalPaid);
+    $('kpiInterest').textContent = yen(withPre.totalInterest);
+    const yrs = Math.floor(withPre.totalMonths / 12);
+    const remMon = withPre.totalMonths % 12;
+    $('kpiDuration').textContent = `${withPre.totalMonths} か月 (${yrs}年${remMon}か月)`;
+
+    // 効果
+    const effectBox = $('prepayEffect');
+    if (prepayAmt > 0) {
+      effectBox.classList.remove('hidden');
+      const dMonths = baseline.totalMonths - withPre.totalMonths;
+      const dInterest = baseline.totalInterest - withPre.totalInterest;
+      $('effectMonths').textContent = `${dMonths} か月短縮`;
+      $('effectInterest').textContent = yen(dInterest) + ' 削減';
+      if (prepayType === 'reduce') {
+        $('effectThirdLabel').textContent = '繰上後の月返済額';
+        $('effectThird').textContent = yen(withPre.finalMonthly) + ` (差 ${yen(baseline.monthly - withPre.finalMonthly)})`;
+      } else {
+        $('effectThirdLabel').textContent = '元の予定月数';
+        $('effectThird').textContent = `${baseline.totalMonths} → ${withPre.totalMonths} か月`;
+      }
+      const maxMon = baseline.totalMonths;
+      $('barNo').style.width = '100%';
+      $('barWith').style.width = (withPre.totalMonths / maxMon * 100).toFixed(1) + '%';
+    } else {
+      effectBox.classList.add('hidden');
+    }
+
+    // テーブル
+    const yearOnly = $('yearOnly').checked;
+    const tbody = $('schedBody');
+    tbody.innerHTML = '';
+    const lastIdx = withPre.rows.length - 1;
+    withPre.rows.forEach((row, i) => {
+      if (yearOnly && row.m % 12 !== 0 && i !== lastIdx && row.prepay === 0) return;
+      const tr = document.createElement('tr');
+      tr.className = 'border-t border-slate-100';
+      if (row.prepay > 0) tr.classList.add('prepay-row');
+      if (i === lastIdx) tr.classList.add('last-row');
+      tr.innerHTML = `
+        <td class="px-3 py-1.5 text-right">${row.m}</td>
+        <td class="px-3 py-1.5 text-right">${yen(row.pay)}</td>
+        <td class="px-3 py-1.5 text-right">${yen(row.principalPart)}</td>
+        <td class="px-3 py-1.5 text-right">${yen(row.interest)}</td>
+        <td class="px-3 py-1.5 text-right">${row.prepay > 0 ? yen(row.prepay) : '—'}</td>
+        <td class="px-3 py-1.5 text-right font-semibold">${yen(row.remaining)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    save();
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        principal: $('principal').value, rate: $('rate').value, months: $('months').value,
+        prepayAmt: $('prepayAmt').value, prepayMon: $('prepayMon').value, prepayType: $('prepayType').value,
+        yearOnly: $('yearOnly').checked
+      }));
+    } catch(e) {}
+  }
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (s) {
+        if (s.principal !== undefined) $('principal').value = s.principal;
+        if (s.rate !== undefined) $('rate').value = s.rate;
+        if (s.months !== undefined) $('months').value = s.months;
+        if (s.prepayAmt !== undefined) $('prepayAmt').value = s.prepayAmt;
+        if (s.prepayMon !== undefined) $('prepayMon').value = s.prepayMon;
+        if (s.prepayType) $('prepayType').value = s.prepayType;
+        if (typeof s.yearOnly === 'boolean') $('yearOnly').checked = s.yearOnly;
+        $('loadIndicator').classList.remove('hidden');
+        setTimeout(() => $('loadIndicator').classList.add('hidden'), 2500);
+      }
+    } catch(e) {}
+  }
+
+  ['principal','rate','months','prepayAmt','prepayMon','prepayType','yearOnly'].forEach(id => {
+    $(id).addEventListener('input', render);
+    $(id).addEventListener('change', render);
+  });
+
+  load();
+  render();
+</script>
+</body>
+</html>
